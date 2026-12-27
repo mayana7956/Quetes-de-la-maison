@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quêtes Maison</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 24px auto; padding: 0 16px; background: #f6f7fb; color: #1b1f24; }
+    .card { background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 4px 16px rgba(0,0,0,.06); margin-bottom: 14px; }
+    .stats { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 14px; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    input, select, button { font-size: 15px; padding: 10px 12px; border-radius: 10px; border: 1px solid #d0d7de; }
+    input { flex: 1; min-width: 0; }
+    button { background: #2563eb; color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.secondary { background: #eef2f7; color: #1b1f24; }
+    button.done { background: #16a34a; }
+    .quest { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid #eef2f7; }
+    .quest:last-child { border-bottom: none; }
+    .meta { font-size: 12px; color: #57606a; }
+    .xp-bar { height: 10px; background: #e5e7eb; border-radius: 999px; overflow: hidden; margin-top: 8px; }
+    .xp-fill { height: 100%; background: #2563eb; transition: width .25s; }
+    .status { font-size: 12px; text-align: right; color: #16a34a; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="stats">
+      <span id="level">Niveau 1</span>
+      <span id="streak">Série : 0 j</span>
+      <span id="xpText">0 / 100 XP</span>
+    </div>
+    <div class="xp-bar"><div class="xp-fill" id="xpFill" style="width:0%"></div></div>
+    <div class="status" id="syncStatus">Connexion...</div>
+  </div>
+
+  <div class="card">
+    <strong>Nouvelle quête</strong>
+    <div class="row">
+      <input id="title" placeholder="Ex. Lancer une machine, acheter du pain..." />
+      <select id="xp">
+        <option value="20">+20 XP</option>
+        <option value="40" selected>+40 XP</option>
+        <option value="70">+70 XP</option>
+      </select>
+      <button onclick="addQuest()">Ajouter</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <strong>Quêtes actives</strong>
+    <div id="list"></div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDYuyh0Lbh7UF53fDsVYw3Aa-ghheqA8iQ",
+      authDomain: "quetes-de-la-maison.firebaseapp.com",
+      projectId: "quetes-de-la-maison",
+      storageBucket: "quetes-de-la-maison.firebasestorage.app",
+      messagingSenderId: "741467955282",
+      appId: "1:741467955282:web:9edb51cebeccc93ee93f8b",
+      measurementId: "G-N1HELRYP6H"
+    };
+
+    // Personnalise ce salon (ex. "maison-9482-foyer") et garde le même nom dans tes règles Firebase
+    const ROOM_ID = "salon-couple-quetes";
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const stateRef = ref(db, `rooms/${ROOM_ID}`);
+
+    let state = { xp: 0, streak: 0, lastDoneDate: null, quests: [] };
+
+    onValue(stateRef, (snapshot) => {
+      const data = snapshot.val();
+      if (data) {
+        state = {
+          xp: data.xp || 0,
+          streak: data.streak || 0,
+          lastDoneDate: data.lastDoneDate || null,
+          quests: Array.isArray(data.quests) ? data.quests : Object.values(data.quests || {})
+        };
+      }
+      document.getElementById("syncStatus").textContent = "🟢 Synchronisé";
+      render();
+    }, (error) => {
+      console.error(error);
+      document.getElementById("syncStatus").textContent = "🔴 Erreur de synchro";
+    });
+
+    function save() {
+      set(stateRef, state);
+    }
+
+    window.addQuest = function() {
+      const title = document.getElementById("title").value.trim();
+      const xp = Number(document.getElementById("xp").value);
+      if (!title) return;
+      state.quests.push({ id: crypto.randomUUID(), title, xp, snoozed: false });
+      document.getElementById("title").value = "";
+      save();
+    };
+
+    window.completeQuest = function(id) {
+      const q = state.quests.find(x => x.id === id);
+      if (!q) return;
+      state.xp += q.xp;
+      const today = new Date().toISOString().slice(0, 10);
+      if (state.lastDoneDate !== today) {
+        state.streak += 1;
+        state.lastDoneDate = today;
+      }
+      state.quests = state.quests.filter(x => x.id !== id);
+      save();
+    };
+
+    window.snoozeQuest = function(id) {
+      const q = state.quests.find(x => x.id === id);
+      if (!q) return;
+      q.snoozed = true;
+      q.xp = Math.max(10, q.xp - 10);
+      save();
+    };
+
+    function render() {
+      const level = Math.floor(state.xp / 100) + 1;
+      const xpInLevel = state.xp % 100;
+      document.getElementById("level").textContent = `Niveau ${level}`;
+      document.getElementById("streak").textContent = `Série : ${state.streak} j`;
+      document.getElementById("xpText").textContent = `${xpInLevel} / 100 XP`;
+      document.getElementById("xpFill").style.width = `${xpInLevel}%`;
+
+      const list = document.getElementById("list");
+      if (!state.quests.length) {
+        list.innerHTML = `<p class="meta">Aucune quête en cours. Respire 😌</p>`;
+        return;
+      }
+      list.innerHTML = state.quests.map(q => `
+        <div class="quest">
+          <div>
+            <div>${q.title}</div>
+            <div class="meta">+${q.xp} XP${q.snoozed ? " · reportée" : ""}</div>
+          </div>
+          <div class="row" style="margin:0">
+            <button class="done" onclick="completeQuest('${q.id}')">Fait</button>
+            ${!q.snoozed ? `<button class="secondary" onclick="snoozeQuest('${q.id}')">Reporter</button>` : ""}
+          </div>
+        </div>
+      `).join("");
+    }
+    render();
+  </script>
+</body>
+</html>
